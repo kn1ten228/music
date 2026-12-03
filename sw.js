@@ -1,4 +1,4 @@
-const CACHE = 'kn1ten-v2';
+const CACHE = 'kn1ten-v3';
 const FILES = [
   './',
   './index.html',
