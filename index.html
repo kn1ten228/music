@@ -173,7 +173,12 @@
 <div id="toast"></div>
 <audio id="audio" crossorigin="anonymous"></audio>
 
-<script>
+<script type="module">
+/* ================= ИМПОРТ ZVUK API ================= */
+import { ZvukAPI } from 'https://cdn.jsdelivr.net/npm/sberzvuk-api@2.1.9/+esm';
+
+const api = new ZvukAPI(ZvukAPI.getAnonymousToken());
+
 /* ================= ФОН ================= */
 const canvas = document.getElementById('bg');
 const ctx = canvas.getContext('2d');
@@ -240,45 +245,16 @@ function animateBg(now) {
 }
 requestAnimationFrame(animateBg);
 
-/* ================= API ================= */
-const APP_NAME = 'kn1ten-music';
-let HOST = null;
+/* ================= СОСТОЯНИЕ ================= */
 let offlineMode = localStorage.getItem('kn1ten_offline') === '1';
-
-async function getHost() {
-  if (HOST) return HOST;
-  const r = await fetch('https://api.audius.co');
-  const j = await r.json();
-  HOST = j.data[Math.floor(Math.random() * j.data.length)];
-  return HOST;
-}
-async function api(path) {
-  if (offlineMode) throw new Error('offline');
-  const h = await getHost();
-  const sep = path.includes('?') ? '&' : '?';
-  const r = await fetch(h + path + sep + 'app_name=' + APP_NAME);
-  if (!r.ok) throw new Error('API ' + r.status);
-  return r.json();
-}
-async function searchTracks(q) {
-  const j = await api('/v1/tracks/search?query=' + encodeURIComponent(q) + '&limit=40');
-  return j.data || [];
-}
-async function trendingTracks() {
-  const j = await api('/v1/tracks/trending?limit=50');
-  return j.data || [];
-}
-function streamUrl(id) {
-  return HOST + '/v1/tracks/' + id + '/stream?app_name=' + APP_NAME;
-}
-
-/* ================= ВКУС ================= */
 let taste = JSON.parse(localStorage.getItem('kn1ten_taste') ||
   '{"genres":{},"artists":{},"liked":{},"disliked":{}}');
 function saveTaste() { localStorage.setItem('kn1ten_taste', JSON.stringify(taste)); }
+
+/* ================= ВКУС ================= */
 function vote(track, delta) {
   const g = track.genre || 'unknown';
-  const a = (track.user && track.user.name) || 'unknown';
+  const a = track.artist || 'unknown';
   taste.genres[g] = (taste.genres[g] || 0) + delta * 2;
   taste.artists[a] = (taste.artists[a] || 0) + delta * 3;
   if (delta > 0) { taste.liked[track.id] = true; delete taste.disliked[track.id]; }
@@ -286,20 +262,48 @@ function vote(track, delta) {
   saveTaste();
 }
 
+/* ================= ПРЕОБРАЗОВАНИЕ ТРЕКОВ ZVUK ================= */
+function normalizeTrack(zvukTrack) {
+  if (!zvukTrack) return null;
+  const artistNames = (zvukTrack.artists || []).map(a => a.title).join(', ') || 'Неизвестен';
+  const cover = zvukTrack.image?.src || zvukTrack.image?.srcset?.split(' ')[0] || '';
+  return {
+    id: String(zvukTrack.id),
+    title: zvukTrack.title,
+    artist: artistNames,
+    artwork: cover,
+    duration: zvukTrack.duration,
+    genre: zvukTrack.genre?.title || '',
+  };
+}
+
+/* ================= ПОИСК ================= */
+async function searchTracks(q) {
+  const res = await api.quickSearch(q);
+  return (res.tracks || []).map(normalizeTrack).filter(Boolean);
+}
+
 /* ================= ВОЛНА ================= */
 async function buildWave() {
-  const pool = await trendingTracks();
-  const scored = pool
-    .filter(t => !taste.disliked[t.id])
-    .map(t => {
-      const gScore = taste.genres[t.genre] || 0;
-      const aScore = taste.artists[(t.user && t.user.name) || ''] || 0;
-      const explore = Math.random() * 2;
-      const liked = taste.liked[t.id] ? 1 : 0;
-      return { t, s: gScore * 1.5 + aScore * 2.5 + explore + liked };
-    });
-  scored.sort((a, b) => b.s - a.s);
-  return scored.map(x => x.t);
+  // Если есть лайкнутые жанры — ищем по ним, иначе — популярное
+  const topGenre = Object.entries(taste.genres)
+    .sort((a, b) => b[1] - a[1])[0]?.[0];
+
+  const query = topGenre || 'хиты';
+  let tracks = await searchTracks(query);
+
+  // Перемешиваем и фильтруем дизлайки
+  tracks = tracks.filter(t => !taste.disliked[t.id]);
+  tracks.sort(() => Math.random() - 0.5);
+
+  // Добавляем немного «исследования» — треки из поиска по другому запросу
+  if (tracks.length < 20) {
+    const extra = await searchTracks('новинки');
+    const extraFiltered = extra.filter(t => !taste.disliked[t.id] && !tracks.find(x => x.id === t.id));
+    tracks = tracks.concat(extraFiltered.slice(0, 10));
+  }
+
+  return tracks;
 }
 
 /* ================= IndexedDB ================= */
@@ -345,17 +349,16 @@ async function idbGetAll(store) {
 }
 function metaToTrack(m) {
   return {
-    id: m.id, title: m.title,
-    user: { name: m.artist },
-    artwork: { '150x150': m.artwork },
-    genre: m.genre, duration: m.duration
+    id: m.id, title: m.title, artist: m.artist,
+    artwork: m.artwork, genre: m.genre, duration: m.duration
   };
 }
 async function downloadTrack(track) {
   if (offlineMode) { toast('Выключи офлайн режим'); return; }
   toast('Скачиваю...');
   try {
-    const r = await fetch(streamUrl(track.id));
+    const url = await api.getStreamURL(Number(track.id));
+    const r = await fetch(url);
     if (!r.ok) throw new Error('сеть');
     const blob = await r.blob();
     if (blob.size < 10000) throw new Error('пусто');
@@ -363,8 +366,8 @@ async function downloadTrack(track) {
     await idbPut('meta', null, {
       id: String(track.id),
       title: track.title,
-      artist: (track.user && track.user.name) || '',
-      artwork: track.artwork && track.artwork['150x150'],
+      artist: track.artist || '',
+      artwork: track.artwork,
       genre: track.genre,
       duration: track.duration
     });
@@ -389,14 +392,19 @@ async function playTrack(track) {
   currentTrack = track;
   document.getElementById('player').style.display = 'flex';
   document.getElementById('pTitle').textContent = track.title;
-  document.getElementById('pArtist').textContent = (track.user && track.user.name) || '';
-  document.getElementById('pCover').src = (track.artwork && track.artwork['150x150']) || '';
+  document.getElementById('pArtist').textContent = track.artist || '';
+  document.getElementById('pCover').src = track.artwork || '';
 
   if (cached) {
     audio.src = URL.createObjectURL(cached);
   } else {
-    if (!HOST) await getHost();
-    audio.src = streamUrl(track.id);
+    try {
+      const url = await api.getStreamURL(Number(track.id));
+      audio.src = url;
+    } catch (e) {
+      toast('Не удалось получить ссылку');
+      return;
+    }
   }
   audio.play().catch(() => toast('Не удалось воспроизвести'));
   document.getElementById('pPlay').textContent = '⏸';
@@ -424,7 +432,7 @@ function toast(msg) {
   window._toastTimer = setTimeout(() => t.classList.remove('show'), 2400);
 }
 
-/* ================= РЕНДЕР ТРЕКОВ ================= */
+/* ================= РЕНДЕР ================= */
 const list = document.getElementById('list');
 async function renderTrackList(tracks, emptyMsg) {
   list.innerHTML = '';
@@ -437,7 +445,7 @@ async function renderTrackList(tracks, emptyMsg) {
     row.className = 'track';
 
     const cover = document.createElement('img');
-    cover.src = (t.artwork && t.artwork['150x150']) || '';
+    cover.src = t.artwork || '';
     cover.loading = 'lazy';
     row.appendChild(cover);
 
@@ -448,7 +456,7 @@ async function renderTrackList(tracks, emptyMsg) {
     title.textContent = t.title;
     const artist = document.createElement('div');
     artist.className = 'artist';
-    artist.textContent = (t.user && t.user.name) || '';
+    artist.textContent = t.artist || '';
     info.appendChild(title);
     info.appendChild(artist);
     row.appendChild(info);
@@ -489,12 +497,7 @@ async function renderTrackList(tracks, emptyMsg) {
       let pl = playlists.find(p => p.name === name);
       if (!pl) { pl = { name, tracks: [] }; playlists.push(pl); }
       if (!pl.tracks.find(x => x.id === t.id)) {
-        pl.tracks.push({
-          id: t.id, title: t.title,
-          user: { name: (t.user && t.user.name) || '' },
-          artwork: { '150x150': (t.artwork && t.artwork['150x150']) || '' },
-          genre: t.genre, duration: t.duration
-        });
+        pl.tracks.push(t);
         savePlaylists();
         toast('Добавлено в «' + name + '»');
       } else {
@@ -518,7 +521,7 @@ async function loadWave() {
   if (offlineMode) {
     const metas = await idbGetAll('meta');
     if (!metas.length) {
-      list.innerHTML = '<div class="empty">Офлайн режим включён, но треков ещё не скачано.<br>Выключи его в настройках и скачай что-нибудь.</div>';
+      list.innerHTML = '<div class="empty">Офлайн режим включён, но треков ещё не скачано.</div>';
       return;
     }
     const tracks = metas.map(metaToTrack).sort(() => Math.random() - 0.5);
@@ -530,6 +533,7 @@ async function loadWave() {
     const tracks = await buildWave();
     renderTrackList(tracks, 'Пока пусто. Поставь несколько ♥ и ✕, чтобы волна настроилась.');
   } catch (e) {
+    console.error(e);
     list.innerHTML = '<div class="empty">Ошибка загрузки. Проверь интернет.</div>';
   }
 }
@@ -554,6 +558,7 @@ async function loadSearch(q) {
     const tracks = await searchTracks(q);
     renderTrackList(tracks, 'Ничего не найдено');
   } catch (e) {
+    console.error(e);
     list.innerHTML = '<div class="empty">Ошибка поиска</div>';
   }
 }
@@ -595,7 +600,7 @@ function renderSettings() {
         '<div><div class="stitle">💾 Скачано треков</div><div class="ssub" id="cacheCount">…</div></div>' +
       '</div>' +
       '<button class="danger" id="clearCache">Очистить скачанное</button>' +
-      '<div class="about">kn1ten music v1.0<br>Каталог: Audius</div>' +
+      '<div class="about">kn1ten music v1.0<br>Каталог: Zvuk</div>' +
     '</div>';
 
   document.getElementById('offTgl').onchange = (e) => setOffline(e.target.checked);
