@@ -1,7 +1,8 @@
-const CACHE = 'kn1ten-v1';
+const CACHE = 'kn1ten-v2';
 const FILES = [
   './',
-  './index.html'
+  './index.html',
+  'https://cdn.jsdelivr.net/npm/sberzvuk-api@2.1.9/+esm'
 ];
 
 self.addEventListener('install', (e) => {
