@@ -1,9 +1,5 @@
-const CACHE = 'kn1ten-v3';
-const FILES = [
-  './',
-  './index.html',
-  'https://cdn.jsdelivr.net/npm/sberzvuk-api@2.1.9/+esm'
-];
+const CACHE = 'kn1ten-v5'; // Обновили версию кэша
+const FILES = ['./', './index.html'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)));
@@ -21,7 +17,6 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
-  e.respondWith(
-    caches.match(e.request).then((r) => r || fetch(e.request).catch(() => caches.match('./index.html')))
-  );
+  if (e.request.url.includes('pipedapi') || e.request.url.includes('googlevideo')) return; // Не кэшируем API
+  e.respondWith(caches.match(e.request).then((r) => r || fetch(e.request).catch(() => caches.match('./index.html'))));
 });
