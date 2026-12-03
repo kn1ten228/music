@@ -174,7 +174,7 @@
 <audio id="audio" crossorigin="anonymous"></audio>
 
 <script type="module">
-/* ================= ИМПОРТ ZVUK API ================= */
+/* ================= ИМПОРТ ZVUK ================= */
 import { ZvukAPI } from 'https://cdn.jsdelivr.net/npm/sberzvuk-api@2.1.9/+esm';
 
 const api = new ZvukAPI(ZvukAPI.getAnonymousToken());
@@ -183,12 +183,7 @@ const api = new ZvukAPI(ZvukAPI.getAnonymousToken());
 const canvas = document.getElementById('bg');
 const ctx = canvas.getContext('2d');
 let W, H;
-const palette = [
-  [255, 77, 141],
-  [124, 92, 255],
-  [77, 195, 255],
-  [255, 160, 90],
-];
+const palette = [[255,77,141],[124,92,255],[77,195,255],[255,160,90]];
 const blobs = [];
 function resizeCanvas() {
   W = canvas.width = window.innerWidth;
@@ -196,12 +191,11 @@ function resizeCanvas() {
   if (!blobs.length) {
     for (let i = 0; i < 6; i++) {
       blobs.push({
-        x: Math.random() * W, y: Math.random() * H,
-        r: 180 + Math.random() * 220,
-        vx: (Math.random() - 0.5) * 0.5,
-        vy: (Math.random() - 0.5) * 0.5,
+        x: Math.random()*W, y: Math.random()*H,
+        r: 180 + Math.random()*220,
+        vx: (Math.random()-0.5)*0.5, vy: (Math.random()-0.5)*0.5,
         c: palette[i % palette.length],
-        phase: Math.random() * Math.PI * 2
+        phase: Math.random()*Math.PI*2
       });
     }
   }
@@ -214,30 +208,27 @@ const t0 = performance.now();
 function animateBg(now) {
   const t = (now - t0) / 1000;
   const playing = !audio.paused && !audio.ended;
-  const pulse = playing
-    ? 0.5 + 0.3 * Math.sin(t * 2.6) + 0.2 * Math.sin(t * 6.7)
-    : 0.15;
+  const pulse = playing ? 0.5 + 0.3*Math.sin(t*2.6) + 0.2*Math.sin(t*6.7) : 0.15;
   ctx.fillStyle = 'rgba(10,10,15,0.25)';
   ctx.fillRect(0, 0, W, H);
   ctx.globalCompositeOperation = 'lighter';
   for (const b of blobs) {
-    b.x += b.vx;
-    b.y += b.vy;
-    if (b.x < -b.r) b.x = W + b.r;
-    if (b.x > W + b.r) b.x = -b.r;
-    if (b.y < -b.r) b.y = H + b.r;
-    if (b.y > H + b.r) b.y = -b.r;
-    const wobble = 1 + 0.12 * Math.sin(t * 1.3 + b.phase);
-    const r = b.r * wobble * (1 + pulse * 0.25);
+    b.x += b.vx; b.y += b.vy;
+    if (b.x < -b.r) b.x = W+b.r;
+    if (b.x > W+b.r) b.x = -b.r;
+    if (b.y < -b.r) b.y = H+b.r;
+    if (b.y > H+b.r) b.y = -b.r;
+    const wobble = 1 + 0.12*Math.sin(t*1.3 + b.phase);
+    const r = b.r * wobble * (1 + pulse*0.25);
     const [cr, cg, cb] = b.c;
-    const alpha = 0.28 + pulse * 0.18;
+    const alpha = 0.28 + pulse*0.18;
     const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, r);
     g.addColorStop(0, `rgba(${cr},${cg},${cb},${alpha})`);
-    g.addColorStop(0.5, `rgba(${cr},${cg},${cb},${alpha * 0.4})`);
+    g.addColorStop(0.5, `rgba(${cr},${cg},${cb},${alpha*0.4})`);
     g.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
+    ctx.arc(b.x, b.y, r, 0, Math.PI*2);
     ctx.fill();
   }
   ctx.globalCompositeOperation = 'source-over';
@@ -250,60 +241,91 @@ let offlineMode = localStorage.getItem('kn1ten_offline') === '1';
 let taste = JSON.parse(localStorage.getItem('kn1ten_taste') ||
   '{"genres":{},"artists":{},"liked":{},"disliked":{}}');
 function saveTaste() { localStorage.setItem('kn1ten_taste', JSON.stringify(taste)); }
-
-/* ================= ВКУС ================= */
 function vote(track, delta) {
   const g = track.genre || 'unknown';
   const a = track.artist || 'unknown';
-  taste.genres[g] = (taste.genres[g] || 0) + delta * 2;
-  taste.artists[a] = (taste.artists[a] || 0) + delta * 3;
+  taste.genres[g] = (taste.genres[g] || 0) + delta*2;
+  taste.artists[a] = (taste.artists[a] || 0) + delta*3;
   if (delta > 0) { taste.liked[track.id] = true; delete taste.disliked[track.id]; }
   else { taste.disliked[track.id] = true; delete taste.liked[track.id]; }
   saveTaste();
 }
 
-/* ================= ПРЕОБРАЗОВАНИЕ ТРЕКОВ ZVUK ================= */
-function normalizeTrack(zvukTrack) {
-  if (!zvukTrack) return null;
-  const artistNames = (zvukTrack.artists || []).map(a => a.title).join(', ') || 'Неизвестен';
-  const cover = zvukTrack.image?.src || zvukTrack.image?.srcset?.split(' ')[0] || '';
+/* ================= НОРМАЛИЗАЦИЯ ТРЕКА ================= */
+function normalizeTrack(t) {
+  if (!t) return null;
+  const artist = (t.artists || []).map(a => a.title).join(', ') || 'Неизвестен';
+  let cover = '';
+  if (t.image) {
+    if (typeof t.image === 'string') cover = t.image;
+    else if (t.image.src) cover = t.image.src;
+    else if (t.image.srcset) cover = t.image.srcset.split(' ')[0];
+  }
   return {
-    id: String(zvukTrack.id),
-    title: zvukTrack.title,
-    artist: artistNames,
+    id: String(t.id),
+    title: t.title || 'Без названия',
+    artist: artist,
     artwork: cover,
-    duration: zvukTrack.duration,
-    genre: zvukTrack.genre?.title || '',
+    duration: t.duration || 0,
+    genre: (t.genre && t.genre.title) || '',
   };
 }
 
-/* ================= ПОИСК ================= */
+/* ================= ПОИСК (исправлен) ================= */
 async function searchTracks(q) {
-  const res = await api.quickSearch(q);
-  return (res.tracks || []).map(normalizeTrack).filter(Boolean);
+  // 1) пробуем полнотекстовый search
+  try {
+    const res = await api.search(q, 30);
+    const items = res?.tracks?.items || res?.tracks || [];
+    const mapped = items.map(normalizeTrack).filter(Boolean);
+    if (mapped.length) return mapped;
+  } catch (e) {
+    console.warn('api.search failed:', e.message);
+  }
+  // 2) fallback на quickSearch
+  try {
+    const res = await api.quickSearch(q);
+    const items = res?.tracks?.items || res?.tracks || [];
+    return items.map(normalizeTrack).filter(Boolean);
+  } catch (e) {
+    console.warn('api.quickSearch failed:', e.message);
+    return [];
+  }
 }
 
 /* ================= ВОЛНА ================= */
 async function buildWave() {
-  // Если есть лайкнутые жанры — ищем по ним, иначе — популярное
   const topGenre = Object.entries(taste.genres)
     .sort((a, b) => b[1] - a[1])[0]?.[0];
+  const topArtist = Object.entries(taste.artists)
+    .sort((a, b) => b[1] - a[1])[0]?.[0];
 
-  const query = topGenre || 'хиты';
-  let tracks = await searchTracks(query);
+  const queries = [];
+  if (topArtist) queries.push(topArtist);
+  if (topGenre) queries.push(topGenre);
+  queries.push('хиты', 'новинки', 'популярное');
 
-  // Перемешиваем и фильтруем дизлайки
-  tracks = tracks.filter(t => !taste.disliked[t.id]);
-  tracks.sort(() => Math.random() - 0.5);
+  const seen = new Set();
+  const result = [];
 
-  // Добавляем немного «исследования» — треки из поиска по другому запросу
-  if (tracks.length < 20) {
-    const extra = await searchTracks('новинки');
-    const extraFiltered = extra.filter(t => !taste.disliked[t.id] && !tracks.find(x => x.id === t.id));
-    tracks = tracks.concat(extraFiltered.slice(0, 10));
+  for (const q of queries) {
+    try {
+      const tracks = await searchTracks(q);
+      for (const t of tracks) {
+        if (taste.disliked[t.id]) continue;
+        if (seen.has(t.id)) continue;
+        seen.add(t.id);
+        const bonus = taste.liked[t.id] ? 3 : 0;
+        const artistBonus = (taste.artists[t.artist] || 0) * 1.5;
+        const genreBonus = (taste.genres[t.genre] || 0) * 1;
+        result.push({ t, score: Math.random()*2 + bonus + artistBonus + genreBonus });
+      }
+    } catch (e) { console.warn('wave query fail:', q, e.message); }
+    if (result.length >= 40) break;
   }
 
-  return tracks;
+  result.sort((a, b) => b.score - a.score);
+  return result.slice(0, 40).map(x => x.t);
 }
 
 /* ================= IndexedDB ================= */
@@ -348,18 +370,24 @@ async function idbGetAll(store) {
   });
 }
 function metaToTrack(m) {
-  return {
-    id: m.id, title: m.title, artist: m.artist,
-    artwork: m.artwork, genre: m.genre, duration: m.duration
-  };
+  return { id: m.id, title: m.title, artist: m.artist, artwork: m.artwork, genre: m.genre, duration: m.duration };
 }
+
+async function getStream(trackId) {
+  // несколько возможных методов библиотеки на случай разных версий
+  try { return await api.getStreamURL(Number(trackId)); } catch {}
+  try { return await api.getStreamUrl(Number(trackId)); } catch {}
+  try { return await api.getTrackStreamURL(Number(trackId)); } catch {}
+  throw new Error('stream method not found');
+}
+
 async function downloadTrack(track) {
   if (offlineMode) { toast('Выключи офлайн режим'); return; }
   toast('Скачиваю...');
   try {
-    const url = await api.getStreamURL(Number(track.id));
+    const url = await getStream(track.id);
     const r = await fetch(url);
-    if (!r.ok) throw new Error('сеть');
+    if (!r.ok) throw new Error('сеть ' + r.status);
     const blob = await r.blob();
     if (blob.size < 10000) throw new Error('пусто');
     await idbPut('audio', String(track.id), blob);
@@ -385,10 +413,7 @@ function savePlaylists() { localStorage.setItem('kn1ten_playlists', JSON.stringi
 let currentTrack = null;
 async function playTrack(track) {
   const cached = await idbGet('audio', String(track.id));
-  if (offlineMode && !cached) {
-    toast('Этот трек не скачан');
-    return;
-  }
+  if (offlineMode && !cached) { toast('Этот трек не скачан'); return; }
   currentTrack = track;
   document.getElementById('player').style.display = 'flex';
   document.getElementById('pTitle').textContent = track.title;
@@ -399,7 +424,7 @@ async function playTrack(track) {
     audio.src = URL.createObjectURL(cached);
   } else {
     try {
-      const url = await api.getStreamURL(Number(track.id));
+      const url = await getStream(track.id);
       audio.src = url;
     } catch (e) {
       toast('Не удалось получить ссылку');
@@ -600,15 +625,13 @@ function renderSettings() {
         '<div><div class="stitle">💾 Скачано треков</div><div class="ssub" id="cacheCount">…</div></div>' +
       '</div>' +
       '<button class="danger" id="clearCache">Очистить скачанное</button>' +
-      '<div class="about">kn1ten music v1.0<br>Каталог: Zvuk</div>' +
+      '<div class="about">kn1ten music v2<br>Каталог: Zvuk</div>' +
     '</div>';
 
   document.getElementById('offTgl').onchange = (e) => setOffline(e.target.checked);
-
   idbGetAll('meta').then(ms => {
     document.getElementById('cacheCount').textContent = ms.length + ' треков';
   });
-
   document.getElementById('clearCache').onclick = async () => {
     if (!confirm('Удалить все скачанные треки?')) return;
     const db = await idbOpen();
@@ -619,7 +642,6 @@ function renderSettings() {
   };
 }
 
-/* ================= ОФЛАЙН ================= */
 function setOffline(on) {
   offlineMode = on;
   localStorage.setItem('kn1ten_offline', on ? '1' : '0');
@@ -653,11 +675,9 @@ document.getElementById('search').addEventListener('input', (e) => {
   window._searchTimer = setTimeout(() => loadSearch(e.target.value), 400);
 });
 
-/* ================= СТАРТ ================= */
 if (offlineMode) document.getElementById('offlineBanner').style.display = 'block';
 switchTab('wave');
 
-/* ================= SERVICE WORKER ================= */
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js');
 }
