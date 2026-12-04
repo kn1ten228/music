@@ -181,33 +181,66 @@ function animateBg(now) {
 requestAnimationFrame(animateBg);
 
 /* ================= API (ЧЕРЕЗ ПРОКСИ) ================= */
-async function fetchFromZvuk(endpoint) {
-  const target = 'https://zvuk.com' + endpoint;
+async function fetchFromZvuk(endpoint, body = null) {
+  const target = 'https://zvuk.com/api/v1/graphql';
   const url = `${PROXY_URL}?target=${encodeURIComponent(target)}&token=${encodeURIComponent(ZVUK_TOKEN)}`;
   
-  // Никаких headers, только ссылка!
-  const response = await fetch(url);
-  
+  const options = {
+    method: body ? 'POST' : 'GET'
+  };
+  if (body) {
+    options.headers = { 'Content-Type': 'application/json' };
+    options.body = JSON.stringify(body);
+  }
+
+  const response = await fetch(url, options);
   if (!response.ok) throw new Error('Ошибка API: ' + response.status);
   return await response.json();
 }
 
 async function searchTracks(q) {
-  const data = await fetchFromZvuk(`/api/tiny/search?q=${encodeURIComponent(q)}&limit=20`);
-  // Предполагаем, что структура ответа Zvuk содержит массив треков
-  const items = data.tracks?.items || data.tracks || [];
+  const queryBody = {
+    query: `query getSearchAll($query: String, $limit: Int) {
+      search(query: $query) {
+        tracks(limit: $limit) {
+          items {
+            id
+            title
+            artists { title }
+            release { image { src } }
+          }
+        }
+      }
+    }`,
+    variables: { query: q, limit: 20 }
+  };
+
+  const data = await fetchFromZvuk(null, queryBody);
+  const items = data?.data?.search?.tracks?.items || [];
+  
   return items.map(t => ({
-    id: String(t.id), title: t.title, 
+    id: String(t.id), 
+    title: t.title, 
     artist: (t.artists || []).map(a => a.title).join(', ') || 'Неизвестен',
-    artwork: t.image?.src || '', genre: 'music'
+    artwork: t.release?.image?.src || '', 
+    genre: 'music'
   })).filter(t => t.id);
 }
 
 async function getStream(id) {
-  // Получаем прямую ссылку на аудиопоток
-  const data = await fetchFromZvuk(`/api/tiny/stream?track_id=${id}&quality=high`);
-  // В ответе Zvuk ссылка может лежать в поле 'url' или 'stream_url'
-  return data.url || data.stream_url;
+  const queryBody = {
+    query: `query getStream($id: ID!) {
+      getStream(id: $id, quality: HIGH) {
+        streamUrl
+      }
+    }`,
+    variables: { id: String(id) }
+  };
+
+  const data = await fetchFromZvuk(null, queryBody);
+  const streamUrl = data?.data?.getStream?.streamUrl;
+  if (!streamUrl) throw new Error('Аудиопоток недоступен');
+  return streamUrl;
 }
 
 /* ================= СОСТОЯНИЕ ================= */
