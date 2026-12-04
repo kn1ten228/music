@@ -183,11 +183,11 @@ requestAnimationFrame(animateBg);
 /* ================= API (ЧЕРЕЗ ПРОКСИ) ================= */
 async function fetchFromZvuk(endpoint) {
   const target = 'https://zvuk.com' + endpoint;
-  // Кодируем токен в Base64, чтобы в заголовке были только ASCII-символы
-  const safeToken = btoa(unescape(encodeURIComponent(ZVUK_TOKEN)));
-  const response = await fetch(`${PROXY_URL}?target=${encodeURIComponent(target)}`, {
-    headers: { 'X-Auth-Token': safeToken }
-  });
+  // Передаем токен прямо в ссылке, а не в заголовках!
+  const url = `${PROXY_URL}?target=${encodeURIComponent(target)}&token=${encodeURIComponent(ZVUK_TOKEN)}`;
+  
+  const response = await fetch(url);
+  
   if (!response.ok) throw new Error('Ошибка API: ' + response.status);
   return await response.json();
 }
