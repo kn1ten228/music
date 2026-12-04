@@ -120,7 +120,7 @@
     <div id="cacheCount" style="font-size:16px; font-weight:600; color:var(--text-sub);">…</div>
   </div>
   <button class="btn-danger" id="clearCache">Очистить кэш</button>
-  <div style="text-align:center; color:#444; font-size:12px; margin-top:30px;">kn1ten music v7.0<br>Работает через Zvuk</div>
+  <div style="text-align:center; color:#444; font-size:12px; margin-top:30px;">kn1ten music v8.0<br>GraphQL API</div>
 </div>
 
 <div id="player">
@@ -145,10 +145,8 @@
 <audio id="audio" crossorigin="anonymous"></audio>
 
 <script>
-/* ================= НАСТРОЙКИ (ВСТАВЬ СВОИ ЗНАЧЕНИЯ) ================= */
-// 1. Вставь ссылку на твой Cloudflare Worker (без слэша на конце)
+/* ================= НАСТРОЙКИ ================= */
 const PROXY_URL = 'https://jopa.vmyf228.workers.dev'; 
-// 2. Вставь токен, который скопировал на zvuk.com/api/tiny/profile
 const ZVUK_TOKEN = '06b13058908f4ab880005c3df03717d4'; 
 
 /* ================= ФОН ================= */
@@ -182,17 +180,15 @@ requestAnimationFrame(animateBg);
 
 /* ================= API (ЧЕРЕЗ ПРОКСИ) ================= */
 async function fetchFromZvuk(endpoint, body = null) {
-  const target = 'https://zvuk.com/api/v1/graphql';
+  const target = 'https://zvuk.com' + endpoint;
   const url = `${PROXY_URL}?target=${encodeURIComponent(target)}&token=${encodeURIComponent(ZVUK_TOKEN)}`;
   
-  const options = {
-    method: body ? 'POST' : 'GET'
-  };
+  const options = { method: body ? 'POST' : 'GET' };
   if (body) {
     options.headers = { 'Content-Type': 'application/json' };
     options.body = JSON.stringify(body);
   }
-
+  
   const response = await fetch(url, options);
   if (!response.ok) throw new Error('Ошибка API: ' + response.status);
   return await response.json();
@@ -215,15 +211,13 @@ async function searchTracks(q) {
     variables: { query: q, limit: 20 }
   };
 
-  const data = await fetchFromZvuk(null, queryBody);
+  const data = await fetchFromZvuk('/api/v1/graphql', queryBody);
   const items = data?.data?.search?.tracks?.items || [];
   
   return items.map(t => ({
-    id: String(t.id), 
-    title: t.title, 
+    id: String(t.id), title: t.title, 
     artist: (t.artists || []).map(a => a.title).join(', ') || 'Неизвестен',
-    artwork: t.release?.image?.src || '', 
-    genre: 'music'
+    artwork: t.release?.image?.src || '', genre: 'music'
   })).filter(t => t.id);
 }
 
@@ -237,7 +231,7 @@ async function getStream(id) {
     variables: { id: String(id) }
   };
 
-  const data = await fetchFromZvuk(null, queryBody);
+  const data = await fetchFromZvuk('/api/v1/graphql', queryBody);
   const streamUrl = data?.data?.getStream?.streamUrl;
   if (!streamUrl) throw new Error('Аудиопоток недоступен');
   return streamUrl;
@@ -265,7 +259,6 @@ async function downloadTrack(t) {
   toast('Скачиваю...');
   try {
     const url = await getStream(t.id);
-    // Скачиваем файл тоже через прокси
     const blob = await (await fetch(`${PROXY_URL}?target=${encodeURIComponent(url)}`)).blob();
     await idbPut('audio', t.id, blob);
     await idbPut('meta', null, { id: t.id, title: t.title, artist: t.artist, artwork: t.artwork });
@@ -361,7 +354,6 @@ async function loadHome() {
     renderCarousel('new-carousel', []); renderCarousel('pop-carousel', []); return;
   }
   document.getElementById('wave-carousel').innerHTML = '<div class="empty">Загрузка...</div>';
-  // Волна: ищем по любимому артисту или просто популярное
   const topArtist = Object.entries(taste.artists).sort((a,b)=>b[1]-a[1])[0]?.[0] || 'хиты';
   try {
     const res = await searchTracks(topArtist);
