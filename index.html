@@ -120,7 +120,7 @@
     <div id="cacheCount" style="font-size:16px; font-weight:600; color:var(--text-sub);">…</div>
   </div>
   <button class="btn-danger" id="clearCache">Очистить кэш</button>
-  <div style="text-align:center; color:#444; font-size:12px; margin-top:30px;">kn1ten music v8.0<br>GraphQL API</div>
+  <div style="text-align:center; color:#444; font-size:12px; margin-top:30px;">kn1ten music v9.0<br>SoundCloud API</div>
 </div>
 
 <div id="player">
@@ -145,10 +145,6 @@
 <audio id="audio" crossorigin="anonymous"></audio>
 
 <script>
-/* ================= НАСТРОЙКИ ================= */
-const PROXY_URL = 'https://jopa.vmyf228.workers.dev'; 
-const ZVUK_TOKEN = '06b13124f71749b28000a11cb5c9c727'; 
-
 /* ================= ФОН ================= */
 const canvas = document.getElementById('bg');
 const ctx = canvas.getContext('2d');
@@ -178,63 +174,29 @@ function animateBg(now) {
 }
 requestAnimationFrame(animateBg);
 
-/* ================= API (ЧЕРЕЗ ПРОКСИ) ================= */
-async function fetchFromZvuk(endpoint, body = null) {
-  const target = 'https://zvuk.com' + endpoint;
-  const url = `${PROXY_URL}?target=${encodeURIComponent(target)}&token=${encodeURIComponent(ZVUK_TOKEN)}`;
-  
-  const options = { method: body ? 'POST' : 'GET' };
-  if (body) {
-    options.headers = { 'Content-Type': 'application/json' };
-    options.body = JSON.stringify(body);
-  }
-  
-  const response = await fetch(url, options);
-  if (!response.ok) throw new Error('Ошибка API: ' + response.status);
-  return await response.json();
-}
+/* ================= API SoundCloud (Напрямую, без прокси) ================= */
+const CLIENT_ID = 'a3e059563d7fd3372b504847a8f5e2b1'; // Публичный ключ SoundCloud
 
 async function searchTracks(q) {
-  const queryBody = {
-    query: `query getSearchAll($query: String, $limit: Int) {
-      search(query: $query) {
-        tracks(limit: $limit) {
-          items {
-            id
-            title
-            artists { title }
-            release { image { src } }
-          }
-        }
-      }
-    }`,
-    variables: { query: q, limit: 20 }
-  };
-
-  const data = await fetchFromZvuk('/api/v1/graphql', queryBody);
-  const items = data?.data?.search?.tracks?.items || [];
-  
-  return items.map(t => ({
-    id: String(t.id), title: t.title, 
-    artist: (t.artists || []).map(a => a.title).join(', ') || 'Неизвестен',
-    artwork: t.release?.image?.src || '', genre: 'music'
-  })).filter(t => t.id);
+  const url = `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(q)}&client_id=${CLIENT_ID}&limit=30`;
+  try {
+    const res = await fetch(url);
+    const data = await res.json();
+    return (data.collection || []).map(t => ({
+      id: t.id,
+      title: t.title,
+      artist: t.user?.username || 'SoundCloud',
+      artwork: t.artwork_url ? t.artwork_url.replace('large', 't500x500') : (t.user?.avatar_url || ''),
+      stream: t.stream_url
+    })).filter(t => t.stream);
+  } catch (e) {
+    console.error(e);
+    return [];
+  }
 }
 
-async function getStream(id) {
-  const queryBody = {
-    query: `query getStream($id: ID!) {
-      getStream(id: $id, quality: HIGH) {
-        streamUrl
-      }
-    }`,
-    variables: { id: String(id) }
-  };
-
-  const data = await fetchFromZvuk('/api/v1/graphql', queryBody);
-  const streamUrl = data?.data?.getStream?.streamUrl;
-  if (!streamUrl) throw new Error('Аудиопоток недоступен');
-  return streamUrl;
+async function getStream(url) {
+  return `${url}?client_id=${CLIENT_ID}`;
 }
 
 /* ================= СОСТОЯНИЕ ================= */
@@ -258,12 +220,12 @@ async function downloadTrack(t) {
   if (offlineMode) { toast('Выключи офлайн'); return; }
   toast('Скачиваю...');
   try {
-    const url = await getStream(t.id);
-    const blob = await (await fetch(`${PROXY_URL}?target=${encodeURIComponent(url)}`)).blob();
+    const url = await getStream(t.stream);
+    const blob = await (await fetch(url)).blob();
     await idbPut('audio', t.id, blob);
-    await idbPut('meta', null, { id: t.id, title: t.title, artist: t.artist, artwork: t.artwork });
+    await idbPut('meta', null, { id: t.id, title: t.title, artist: t.artist, artwork: t.artwork, stream: t.stream });
     toast('Скачано: ' + t.title);
-  } catch (e) { toast('Ошибка скачивания: ' + e.message); }
+  } catch (e) { toast('Ошибка скачивания'); }
 }
 
 /* ================= ПЛЕЕР ================= */
@@ -277,10 +239,10 @@ async function playTrack(t) {
   
   if (cached) audio.src = URL.createObjectURL(cached);
   else {
-    try { toast('Загружаю...'); audio.src = await getStream(t.id); } 
-    catch (e) { toast(e.message); return; }
+    try { toast('Загружаю...'); audio.src = await getStream(t.stream); } 
+    catch (e) { toast('Ошибка'); return; }
   }
-  audio.play().catch(() => toast('Ошибка'));
+  audio.play().catch(() => toast('Нажми Play'));
   document.getElementById('pPlay').textContent = '⏸';
 }
 
@@ -354,23 +316,23 @@ async function loadHome() {
     renderCarousel('new-carousel', []); renderCarousel('pop-carousel', []); return;
   }
   document.getElementById('wave-carousel').innerHTML = '<div class="empty">Загрузка...</div>';
-  const topArtist = Object.entries(taste.artists).sort((a,b)=>b[1]-a[1])[0]?.[0] || 'хиты';
+  const topArtist = Object.entries(taste.artists).sort((a,b)=>b[1]-a[1])[0]?.[0] || 'madk1d';
   try {
     const res = await searchTracks(topArtist);
     renderCarousel('wave-carousel', res);
     document.getElementById('new-carousel').innerHTML = ''; document.getElementById('pop-carousel').innerHTML = '';
-  } catch(e) { renderCarousel('wave-carousel', null, e.message); }
+  } catch(e) { renderCarousel('wave-carousel', null, 'Ошибка сети'); }
 }
 
 document.getElementById('search').addEventListener('input', (e) => {
   clearTimeout(window._searchTimer);
   window._searchTimer = setTimeout(async () => {
     const q = e.target.value.trim(); if (!q) return;
-    document.getElementById('track-list').innerHTML = '<div class="empty">Ищу в Звуке...</div>';
+    document.getElementById('track-list').innerHTML = '<div class="empty">Ищу...</div>';
     document.getElementById('list-view').style.display = 'block';
     document.getElementById('home-view').style.display = 'none';
-    try { renderList(await searchTracks(q)); }
-    catch(e) { document.getElementById('track-list').innerHTML = `<div class="empty">${e.message}</div>`; }
+    const res = await searchTracks(q);
+    renderList(res);
   }, 500);
 });
 
