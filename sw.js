@@ -1,4 +1,4 @@
-const CACHE = 'kn1ten-v7';
+const CACHE = 'kn1ten-v10';
 const FILES = ['./', './index.html'];
 
 self.addEventListener('install', (e) => {
