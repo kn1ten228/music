@@ -177,11 +177,49 @@ requestAnimationFrame(animateBg);
 /* ================= API SoundCloud (Напрямую, без прокси) ================= */
 const CLIENT_ID = 'a3e059563d7fd3372b504847a8f5e2b1'; // Публичный ключ SoundCloud
 
-async function searchTracks(q) {
-  const url = `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(q)}&client_id=${CLIENT_ID}&limit=30`;
+// Функция для получения актуального client_id
+async function getSoundCloudClientId() {
+  try {
+    const res = await fetch('https://soundcloud.com/');
+    const html = await res.text();
+    
+    // Ищем client_id в JS-файлах на странице
+    const scriptRegex = /<script[^>]+src="([^"]+)"/g;
+    let match;
+    while ((match = scriptRegex.exec(html)) !== null) {
+      const scriptUrl = match[1];
+      if (!scriptUrl.includes('assets')) continue; // Пропускаем не те скрипты
+      
+      try {
+        const scriptRes = await fetch(scriptUrl);
+        const scriptText = await scriptRes.text();
+        // Ищем паттерн client_id:"..."
+        const clientIdMatch = scriptText.match(/client_id\s*:\s*"([0-9a-zA-Z]{32})"/);
+        if (clientIdMatch) {
+          console.log('Найден client_id:', clientIdMatch[1]);
+          return clientIdMatch[1];
+        }
+      } catch (e) { continue; }
+    }
+  } catch (e) {
+    console.error('Ошибка поиска client_id:', e);
+  }
+  return null;
+}
+
+// Обновленная функция поиска
+async function getStream(url) {
+  const clientId = await getSoundCloudClientId();
+  return `${url}?client_id=${clientId}`;
+}
+
+  const url = `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(q)}&client_id=${clientId}&limit=30`;
+  
   try {
     const res = await fetch(url);
+    if (!res.ok) throw new Error('Ошибка API: ' + res.status);
     const data = await res.json();
+    
     return (data.collection || []).map(t => ({
       id: t.id,
       title: t.title,
@@ -191,12 +229,9 @@ async function searchTracks(q) {
     })).filter(t => t.stream);
   } catch (e) {
     console.error(e);
+    toast('Ошибка поиска. Попробуй еще раз.');
     return [];
   }
-}
-
-async function getStream(url) {
-  return `${url}?client_id=${CLIENT_ID}`;
 }
 
 /* ================= СОСТОЯНИЕ ================= */
