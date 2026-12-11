@@ -26,7 +26,7 @@
   .carousel::-webkit-scrollbar { display:none; }
   .card { flex-shrink:0; width:140px; scroll-snap-align:start; display:flex; flex-direction:column; gap:8px; cursor:pointer; transition:transform 0.2s; }
   .card:active { transform:scale(0.96); }
-  .card-img-wrapper { position:relative; width:140px; height:140px; border-radius:16px; overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,0.4); background:#222; }
+  .card-img-wrapper { position:relative; width:140px; height:140px; border-radius:16px; overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,0.4); background:#222; display:flex; align-items:center; justify-content:center; }
   .card-img-wrapper img { width:100%; height:100%; object-fit:cover; }
   .card-title { font-size:14px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .card-artist { font-size:13px; color:var(--text-sub); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -43,7 +43,8 @@
   .track-actions button.liked { color:#ff4d8d; }
   #playlists-view, #settings-view { display:none; padding:20px; }
   .playlist-item { display:flex; align-items:center; gap:16px; padding:12px 0; border-bottom:1px solid rgba(255,255,255,0.05); cursor:pointer; }
-  .playlist-cover { width:60px; height:60px; border-radius:12px; background:var(--accent-grad); display:flex; align-items:center; justify-content:center; font-size:24px; }
+  .playlist-cover { width:60px; height:60px; border-radius:12px; background:var(--accent-grad); display:flex; align-items:center; justify-content:center; font-size:24px; overflow:hidden; flex-shrink:0; }
+  .playlist-cover img { width:100%; height:100%; object-fit:cover; }
   .settings-card { background:var(--card-bg); border-radius:16px; padding:16px; margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; }
   .switch { position:relative; display:inline-block; width:52px; height:30px; flex-shrink:0; }
   .switch input { opacity:0; width:0; height:0; }
@@ -67,6 +68,7 @@
   .empty { padding:40px 20px; text-align:center; color:var(--text-sub); font-size:14px; }
   #toast { position:fixed; bottom:calc(160px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%) translateY(10px); background:rgba(255,255,255,0.15); backdrop-filter:blur(10px); color:#fff; padding:10px 20px; border-radius:20px; font-size:13px; font-weight:500; opacity:0; pointer-events:none; transition:all 0.3s; z-index:100; max-width:80vw; text-align:center; }
   #toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+  .cache-count { font-size:16px; font-weight:600; color:var(--text-sub); }
 </style>
 </head>
 <body>
@@ -75,11 +77,11 @@
 
 <header>
   <div class="logo">kn1ten<span> music</span></div>
-  <div class="offline-badge" id="offlineBadge">📴 Офлайн</div>
+  <div class="offline-badge" id="offlineBadge">Офлайн</div>
 </header>
 
 <div id="searchContainer">
-  <input id="search" type="text" placeholder="Артист, трек или подкаст...">
+  <input id="search" type="text" placeholder="Артист, трек или плейлист...">
 </div>
 
 <div id="home-view">
@@ -97,7 +99,9 @@
 </div>
 
 <div id="playlists-view">
-  <div class="section-title" style="padding-bottom:20px;">Мои плейлисты</div>
+  <div class="section-title" style="padding-bottom:8px;">Популярные плейлисты</div>
+  <div class="carousel" id="pl-carousel"></div>
+  <div class="section-title" style="padding:16px 0 8px;">Мои плейлисты</div>
   <div id="playlists-container"></div>
 </div>
 
@@ -117,10 +121,10 @@
   </div>
   <div class="settings-card">
     <div style="font-size:16px; font-weight:600;">Скачано треков</div>
-    <div id="cacheCount" style="font-size:16px; font-weight:600; color:var(--text-sub);">…</div>
+    <div class="cache-count" id="cacheCount">…</div>
   </div>
   <button class="btn-danger" id="clearCache">Очистить кэш</button>
-  <div style="text-align:center; color:#444; font-size:12px; margin-top:30px;">kn1ten music v9.0<br>SoundCloud API</div>
+  <div style="text-align:center; color:#444; font-size:12px; margin-top:30px;">kn1ten music v10.0<br>Audius API</div>
 </div>
 
 <div id="player">
@@ -174,64 +178,55 @@ function animateBg(now) {
 }
 requestAnimationFrame(animateBg);
 
-/* ================= API SoundCloud (Напрямую, без прокси) ================= */
-const CLIENT_ID = 'a3e059563d7fd3372b504847a8f5e2b1'; // Публичный ключ SoundCloud
-
-// Функция для получения актуального client_id
-async function getSoundCloudClientId() {
-  try {
-    const res = await fetch('https://soundcloud.com/');
-    const html = await res.text();
-    
-    // Ищем client_id в JS-файлах на странице
-    const scriptRegex = /<script[^>]+src="([^"]+)"/g;
-    let match;
-    while ((match = scriptRegex.exec(html)) !== null) {
-      const scriptUrl = match[1];
-      if (!scriptUrl.includes('assets')) continue; // Пропускаем не те скрипты
-      
-      try {
-        const scriptRes = await fetch(scriptUrl);
-        const scriptText = await scriptRes.text();
-        // Ищем паттерн client_id:"..."
-        const clientIdMatch = scriptText.match(/client_id\s*:\s*"([0-9a-zA-Z]{32})"/);
-        if (clientIdMatch) {
-          console.log('Найден client_id:', clientIdMatch[1]);
-          return clientIdMatch[1];
-        }
-      } catch (e) { continue; }
-    }
-  } catch (e) {
-    console.error('Ошибка поиска client_id:', e);
-  }
-  return null;
+/* ================= AUDIUS API ================= */
+async function audiusBase() {
+  if (window._audiusBase) return window._audiusBase;
+  const r = await fetch('https://api.audius.co');
+  const j = await r.json();
+  window._audiusBase = j.data && j.data[0] ? j.data[0] : 'https://api.audius.co';
+  return window._audiusBase;
 }
 
-// Обновленная функция поиска
-async function getStream(url) {
-  const clientId = await getSoundCloudClientId();
-  return `${url}?client_id=${clientId}`;
+async function api(path) {
+  const base = await audiusBase();
+  const res = await fetch(base + path);
+  if (!res.ok) throw new Error('API ' + res.status);
+  return (await res.json()).data;
 }
 
-  const url = `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(q)}&client_id=${clientId}&limit=30`;
-  
-  try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('Ошибка API: ' + res.status);
-    const data = await res.json();
-    
-    return (data.collection || []).map(t => ({
-      id: t.id,
-      title: t.title,
-      artist: t.user?.username || 'SoundCloud',
-      artwork: t.artwork_url ? t.artwork_url.replace('large', 't500x500') : (t.user?.avatar_url || ''),
-      stream: t.stream_url
-    })).filter(t => t.stream);
-  } catch (e) {
-    console.error(e);
-    toast('Ошибка поиска. Попробуй еще раз.');
-    return [];
-  }
+function normTrack(t) {
+  const art = (t.artwork && (t.artwork['480x480'] || t.artwork['150x150'])) || '';
+  return {
+    id: t.id,
+    title: t.title,
+    artist: (t.user && t.user.name) || 'Audius',
+    artwork: art,
+    stream: (t.stream && t.stream.url) || ''
+  };
+}
+
+async function searchTracks(q) {
+  const data = await api('/v1/tracks/search?query=' + encodeURIComponent(q) + '&limit=30');
+  return data.map(normTrack).filter(t => t.stream);
+}
+
+async function trending() {
+  const data = await api('/v1/tracks/trending?limit=50');
+  return data.map(normTrack).filter(t => t.stream);
+}
+
+async function featured() {
+  const data = await api('/v1/tracks/featured?limit=20');
+  return data.map(normTrack).filter(t => t.stream);
+}
+
+const playlistsCache = {};
+async function loadPlaylistTracks(id) {
+  if (playlistsCache[id]) return playlistsCache[id];
+  const data = await api('/v1/playlists/' + id + '/tracks');
+  const arr = data.map(normTrack).filter(t => t.stream);
+  playlistsCache[id] = arr;
+  return arr;
 }
 
 /* ================= СОСТОЯНИЕ ================= */
@@ -253,10 +248,10 @@ async function idbGetAll(store) { const db = await idbOpen(); return new Promise
 
 async function downloadTrack(t) {
   if (offlineMode) { toast('Выключи офлайн'); return; }
+  if (!t.stream) { toast('Нет ссылки'); return; }
   toast('Скачиваю...');
   try {
-    const url = await getStream(t.stream);
-    const blob = await (await fetch(url)).blob();
+    const blob = await (await fetch(t.stream)).blob();
     await idbPut('audio', t.id, blob);
     await idbPut('meta', null, { id: t.id, title: t.title, artist: t.artist, artwork: t.artwork, stream: t.stream });
     toast('Скачано: ' + t.title);
@@ -271,12 +266,9 @@ async function playTrack(t) {
   document.getElementById('pTitle').textContent = t.title;
   document.getElementById('pArtist').textContent = t.artist;
   document.getElementById('pCover').src = t.artwork;
-  
-  if (cached) audio.src = URL.createObjectURL(cached);
-  else {
-    try { toast('Загружаю...'); audio.src = await getStream(t.stream); } 
-    catch (e) { toast('Ошибка'); return; }
-  }
+  if (cached) { audio.src = URL.createObjectURL(cached); }
+  else if (t.stream) { audio.src = t.stream; }
+  else { toast('Нет ссылки'); return; }
   audio.play().catch(() => toast('Нажми Play'));
   document.getElementById('pPlay').textContent = '⏸';
 }
@@ -289,6 +281,7 @@ audio.addEventListener('timeupdate', () => {
   if (audio.duration) document.getElementById('progressFill').style.width = (audio.currentTime / audio.duration * 100) + '%';
 });
 audio.addEventListener('ended', () => { document.getElementById('pPlay').textContent = '▶'; });
+audio.addEventListener('error', () => { toast('Не удалось воспроизвести'); document.getElementById('pPlay').textContent = '▶'; });
 
 /* ================= ИНТЕРФЕЙС ================= */
 function toast(msg) {
@@ -301,7 +294,7 @@ function renderCarousel(id, tracks, err) {
   if (!tracks || !tracks.length) { el.innerHTML = `<div class="empty">${err || 'Нет данных'}</div>`; return; }
   tracks.forEach(t => {
     const div = document.createElement('div'); div.className = 'card';
-    div.innerHTML = `<div class="card-img-wrapper"><img src="${t.artwork}" loading="lazy"></div><div class="card-title">${t.title}</div><div class="card-artist">${t.artist}</div>`;
+    div.innerHTML = `<div class="card-img-wrapper">${t.artwork ? '<img src="' + t.artwork + '" loading="lazy">' : '♫'}</div><div class="card-title">${t.title}</div><div class="card-artist">${t.artist}</div>`;
     div.onclick = () => playTrack(t); el.appendChild(div);
   });
 }
@@ -353,10 +346,12 @@ async function loadHome() {
   document.getElementById('wave-carousel').innerHTML = '<div class="empty">Загрузка...</div>';
   const topArtist = Object.entries(taste.artists).sort((a,b)=>b[1]-a[1])[0]?.[0] || 'madk1d';
   try {
-    const res = await searchTracks(topArtist);
-    renderCarousel('wave-carousel', res);
-    document.getElementById('new-carousel').innerHTML = ''; document.getElementById('pop-carousel').innerHTML = '';
-  } catch(e) { renderCarousel('wave-carousel', null, 'Ошибка сети'); }
+    const wave = await searchTracks(topArtist);
+    renderCarousel('wave-carousel', wave, 'Ошибка сети. Включи VPN и обнови.');
+    const [feat, pop] = await Promise.all([featured().catch(()=>[]), trending().catch(()=>[])]);
+    renderCarousel('new-carousel', feat, 'Нет данных');
+    renderCarousel('pop-carousel', pop, 'Нет данных');
+  } catch(e) { renderCarousel('wave-carousel', null, 'Ошибка сети. Audius недоступен.'); }
 }
 
 document.getElementById('search').addEventListener('input', (e) => {
@@ -366,19 +361,48 @@ document.getElementById('search').addEventListener('input', (e) => {
     document.getElementById('track-list').innerHTML = '<div class="empty">Ищу...</div>';
     document.getElementById('list-view').style.display = 'block';
     document.getElementById('home-view').style.display = 'none';
-    const res = await searchTracks(q);
-    renderList(res);
-  }, 500);
+    try {
+      const res = await searchTracks(q);
+      if (!res.length) document.getElementById('track-list').innerHTML = '<div class="empty">Ничего не найдено</div>';
+      else renderList(res);
+    } catch(e) { document.getElementById('track-list').innerHTML = '<div class="empty">Ошибка сети</div>'; }
+  }, 400);
 });
 
 function renderPlaylists() {
   const c = document.getElementById('playlists-container'); c.innerHTML = '';
-  if (!playlists.length) { c.innerHTML = '<div class="empty">Нет плейлистов</div>'; return; }
-  playlists.forEach(pl => {
-    const div = document.createElement('div'); div.className = 'playlist-item';
-    div.innerHTML = `<div class="playlist-cover">♫</div><div><div style="font-size:16px;font-weight:600">${pl.name}</div><div style="font-size:13px;color:var(--text-sub)">${pl.tracks.length} треков</div></div>`;
-    div.onclick = () => { switchTab('home'); document.getElementById('home-view').style.display = 'none'; document.getElementById('list-view').style.display = 'block'; renderList(pl.tracks); }; c.appendChild(div);
-  });
+  if (!playlists.length) { c.innerHTML = '<div class="empty">Нет своих плейлистов.<br>Добавь треки в «Медиа» — скоро</div>'; }
+  else {
+    playlists.forEach(pl => {
+      const div = document.createElement('div'); div.className = 'playlist-item';
+      div.innerHTML = `<div class="playlist-cover">♫</div><div><div style="font-size:16px;font-weight:600">${pl.name}</div><div style="font-size:13px;color:var(--text-sub)">${pl.tracks.length} треков</div></div>`;
+      div.onclick = () => { switchTab('home'); document.getElementById('home-view').style.display = 'none'; document.getElementById('list-view').style.display = 'block'; renderList(pl.tracks); }; c.appendChild(div);
+    });
+  }
+
+  const pl = document.getElementById('pl-carousel');
+  if (!offlineMode && !window._plLoaded) {
+    window._plLoaded = true;
+    pl.innerHTML = '<div class="empty">Загрузка...</div>';
+    api('/v1/playlists/trending?limit=15').then(list => {
+      pl.innerHTML = '';
+      if (!list || !list.length) return;
+      list.forEach(p => {
+        const t = { id: p.id, title: p.playlist_name || 'Плейлист', artist: (p.user && p.user.name) || '', artwork: (p.artwork && (p.artwork['480x480']||p.artwork['150x150'])) || '' };
+        const div = document.createElement('div'); div.className = 'card';
+        div.innerHTML = `<div class="card-img-wrapper">${t.artwork ? '<img src="' + t.artwork + '" loading="lazy">' : '♫'}</div><div class="card-title">${t.title}</div><div class="card-artist">${t.artist}</div>`;
+        div.onclick = async () => {
+          div.style.opacity = '0.5';
+          const tracks = await loadPlaylistTracks(t.id);
+          if (!tracks.length) { toast('Плейлист пуст'); div.style.opacity = '1'; return; }
+          switchTab('home'); document.getElementById('home-view').style.display = 'none';
+          document.getElementById('list-view').style.display = 'block';
+          renderList(tracks);
+        };
+        pl.appendChild(div);
+      });
+    }).catch(() => { pl.innerHTML = '<div class="empty">Не загрузилось</div>'; });
+  }
 }
 
 async function loadDownloads() {
