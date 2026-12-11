@@ -178,66 +178,51 @@ function animateBg(now) {
 }
 requestAnimationFrame(animateBg);
 
-/* ================= AUDIUS API ================= */
-async function audiusBase() {
-  if (window._audiusBase) return window._audiusBase;
-  const r = await fetch('https://api.audius.co');
-  const j = await r.json();
-  window._audiusBase = j.data && j.data[0] ? j.data[0] : 'https://api.audius.co';
-  return window._audiusBase;
-}
+/* ================= ITUNES SEARCH API ================= */
+const ROTATION = ['Баста','Моргенштерн','Скриптонит','Земфира','Оксимирон','LSP','Федук','Тимати','Слава Марлоу','Полина Гагарина'];
 
-async function api(path) {
-  const base = await audiusBase();
-  const res = await fetch(base + path);
+async function itunesTop(q) {
+  const res = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(q) + '&media=music&limit=60');
   if (!res.ok) throw new Error('API ' + res.status);
-  return (await res.json()).data;
+  const j = await res.json();
+  return (j.results || []).filter(t => t.previewUrl);
 }
 
 function normTrack(t) {
-  const art = (t.artwork && (t.artwork['480x480'] || t.artwork['150x150'])) || '';
-  const main = (t.stream && t.stream.url) || '';
-  const cands = [main];
-  if (t.stream && t.stream.mirrors && main) {
-    try {
-      const u = new URL(main);
-      const path = u.pathname + u.search;
-      for (const m of t.stream.mirrors) {
-        const host = m.replace(/^https?:\/\//, '');
-        cands.push('https://' + host + path);
-      }
-    } catch(e) {}
-  }
+  const art = (t.artworkUrl100 && t.artworkUrl100.replace('100x100bb', '600x600bb')) || '';
   return {
-    id: t.id,
-    title: t.title,
-    artist: (t.user && t.user.name) || 'Audius',
+    id: t.trackId,
+    title: t.trackName,
+    artist: t.artistName,
     artwork: art,
-    stream: main,
-    cands: cands.filter(Boolean)
+    stream: t.previewUrl,
+    cands: [t.previewUrl].filter(Boolean)
   };
 }
 
 async function searchTracks(q) {
-  const data = await api('/v1/tracks/search?query=' + encodeURIComponent(q) + '&limit=30');
-  return data.map(normTrack).filter(t => t.stream);
+  const data = await itunesTop(q);
+  return data.slice(0, 30).map(normTrack);
 }
 
 async function trending() {
-  const data = await api('/v1/tracks/trending?limit=50');
-  return data.map(normTrack).filter(t => t.stream);
+  const q = ROTATION[Math.floor(Math.random() * ROTATION.length)];
+  const data = await itunesTop(q);
+  return data.slice(0, 30).map(normTrack);
 }
 
 async function featured() {
-  const data = await api('/v1/tracks/trending?genre=electronic&limit=20');
-  return data.map(normTrack).filter(t => t.stream);
+  const q = ROTATION[(ROTATION.indexOf(window._lastFeatured) + 1) % ROTATION.length] || 'Земфира';
+  window._lastFeatured = q;
+  const data = await itunesTop(q);
+  return data.slice(0, 20).map(normTrack);
 }
 
 const playlistsCache = {};
 async function loadPlaylistTracks(id) {
   if (playlistsCache[id]) return playlistsCache[id];
-  const data = await api('/v1/playlists/' + id + '/tracks');
-  const arr = data.map(normTrack).filter(t => t.stream);
+  const data = await itunesTop('Популярное');
+  const arr = data.slice(0, 30).map(normTrack);
   playlistsCache[id] = arr;
   return arr;
 }
@@ -432,20 +417,21 @@ function renderPlaylists() {
   if (!offlineMode && !window._plLoaded) {
     window._plLoaded = true;
     pl.innerHTML = '<div class="empty">Загрузка...</div>';
-    api('/v1/playlists/trending?limit=15').then(list => {
+    Promise.all(ROTATION.slice(0, 8).map(async q => {
+      try { return { q, tracks: (await itunesTop(q)).slice(0, 6).map(normTrack) }; }
+      catch(e) { return { q, tracks: [] }; }
+    })).then(sets => {
       pl.innerHTML = '';
-      if (!list || !list.length) return;
-      list.forEach(p => {
-        const t = { id: p.id, title: p.playlist_name || 'Плейлист', artist: (p.user && p.user.name) || '', artwork: (p.artwork && (p.artwork['480x480']||p.artwork['150x150'])) || '' };
+      if (!sets.length) return;
+      sets.forEach(s => {
+        if (!s.tracks.length) return;
+        const t = { id: 'mix-' + s.q, title: s.q, artist: 'Подборка', artwork: s.tracks[0].artwork || '' };
         const div = document.createElement('div'); div.className = 'card';
         div.innerHTML = `<div class="card-img-wrapper">${t.artwork ? '<img src="' + t.artwork + '" loading="lazy">' : '♫'}</div><div class="card-title">${t.title}</div><div class="card-artist">${t.artist}</div>`;
-        div.onclick = async () => {
-          div.style.opacity = '0.5';
-          const tracks = await loadPlaylistTracks(t.id);
-          if (!tracks.length) { toast('Плейлист пуст'); div.style.opacity = '1'; return; }
+        div.onclick = () => {
           switchTab('home'); document.getElementById('home-view').style.display = 'none';
           document.getElementById('list-view').style.display = 'block';
-          renderList(tracks);
+          renderList(s.tracks);
         };
         pl.appendChild(div);
       });
