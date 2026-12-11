@@ -146,7 +146,7 @@
 </nav>
 
 <div id="toast"></div>
-<audio id="audio" crossorigin="anonymous"></audio>
+<audio id="audio"></audio>
 
 <script>
 /* ================= ФОН ================= */
@@ -196,12 +196,25 @@ async function api(path) {
 
 function normTrack(t) {
   const art = (t.artwork && (t.artwork['480x480'] || t.artwork['150x150'])) || '';
+  const main = (t.stream && t.stream.url) || '';
+  const cands = [main];
+  if (t.stream && t.stream.mirrors && main) {
+    try {
+      const u = new URL(main);
+      const path = u.pathname + u.search;
+      for (const m of t.stream.mirrors) {
+        const host = m.replace(/^https?:\/\//, '');
+        cands.push('https://' + host + path);
+      }
+    } catch(e) {}
+  }
   return {
     id: t.id,
     title: t.title,
     artist: (t.user && t.user.name) || 'Audius',
     artwork: art,
-    stream: (t.stream && t.stream.url) || ''
+    stream: main,
+    cands: cands.filter(Boolean)
   };
 }
 
@@ -216,7 +229,7 @@ async function trending() {
 }
 
 async function featured() {
-  const data = await api('/v1/tracks/featured?limit=20');
+  const data = await api('/v1/tracks/trending?genre=electronic&limit=20');
   return data.map(normTrack).filter(t => t.stream);
 }
 
@@ -248,17 +261,37 @@ async function idbGetAll(store) { const db = await idbOpen(); return new Promise
 
 async function downloadTrack(t) {
   if (offlineMode) { toast('Выключи офлайн'); return; }
-  if (!t.stream) { toast('Нет ссылки'); return; }
+  if (!t.cands || !t.cands.length) { toast('Нет ссылки'); return; }
   toast('Скачиваю...');
-  try {
-    const blob = await (await fetch(t.stream)).blob();
-    await idbPut('audio', t.id, blob);
-    await idbPut('meta', null, { id: t.id, title: t.title, artist: t.artist, artwork: t.artwork, stream: t.stream });
-    toast('Скачано: ' + t.title);
-  } catch (e) { toast('Ошибка скачивания'); }
+  for (const u of t.cands) {
+    try {
+      const blob = await (await fetch(u)).blob();
+      if (blob.size < 1000) continue;
+      await idbPut('audio', t.id, blob);
+      await idbPut('meta', null, { id: t.id, title: t.title, artist: t.artist, artwork: t.artwork, stream: u });
+      toast('Скачано: ' + t.title);
+      return;
+    } catch(e) { /* next mirror */ }
+  }
+  toast('Ошибка скачивания');
 }
 
 /* ================= ПЛЕЕР ================= */
+function tryLoadUrl(url) {
+  return new Promise((resolve) => {
+    const a = new Audio();
+    a.crossOrigin = null;
+    a.preload = 'auto';
+    let settled = false;
+    const done = (ok, e) => { if (!settled) { settled = true; a.src = ''; resolve({ok, err: e}); } };
+    a.onloadeddata = () => done(true);
+    a.onerror = () => done(false, a.error ? a.error.code : 0);
+    setTimeout(() => done(false, 'timeout'), 9000);
+    a.src = url;
+    a.load();
+  });
+}
+
 async function playTrack(t) {
   const cached = await idbGet('audio', t.id);
   if (offlineMode && !cached) { toast('Не скачано'); return; }
@@ -266,11 +299,26 @@ async function playTrack(t) {
   document.getElementById('pTitle').textContent = t.title;
   document.getElementById('pArtist').textContent = t.artist;
   document.getElementById('pCover').src = t.artwork;
-  if (cached) { audio.src = URL.createObjectURL(cached); }
-  else if (t.stream) { audio.src = t.stream; }
-  else { toast('Нет ссылки'); return; }
-  audio.play().catch(() => toast('Нажми Play'));
+  if (cached) {
+    audio.src = URL.createObjectURL(cached);
+    audio.play().catch(() => toast('Нажми Play'));
+    document.getElementById('pPlay').textContent = '⏸';
+    return;
+  }
+  if (!t.cands || !t.cands.length) { toast('Нет ссылки'); return; }
   document.getElementById('pPlay').textContent = '⏸';
+  let used = null;
+  for (const u of t.cands) {
+    const r = await tryLoadUrl(u);
+    if (r.ok) { used = u; break; }
+  }
+  if (used) {
+    audio.src = used;
+    try { await audio.play(); } catch(e) { toast('Нажми Play'); }
+  } else {
+    toast('Трек недоступен');
+    document.getElementById('pPlay').textContent = '▶';
+  }
 }
 
 document.getElementById('pPlay').onclick = () => {
